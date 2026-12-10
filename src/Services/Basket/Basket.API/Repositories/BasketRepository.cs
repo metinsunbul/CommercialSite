@@ -31,6 +31,7 @@ namespace Basket.API.Repositories
             // return JsonConvert.DeserializeObject<ShoppingCard>(basket) ?? throw new ArgumentNullException(nameof(basket));
         }
 
+
         public async Task<ShoppingCard> UpdateBasket(ShoppingCard basket)
         {
             await _redisCache.SetStringAsync(basket.UserName, JsonConvert.SerializeObject(basket));
