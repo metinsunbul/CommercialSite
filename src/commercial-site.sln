@@ -13,11 +13,13 @@ Project("{E53339B2-1760-4266-BCC7-CA923CBCF16C}") = "docker-compose", "docker-co
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Basket", "Basket", "{A7DFC266-C909-4FC3-9452-D141F3A24CE0}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Basket.API", "Services\Basket\Basket.API\Basket.API.csproj", "{C27813E5-8570-4534-803B-2BE6EC7DEE77}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Basket.API", "Services\Basket\Basket.API\Basket.API.csproj", "{C27813E5-8570-4534-803B-2BE6EC7DEE77}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Discount", "Discount", "{AE390F43-2BD3-4AAF-8552-6A6FA446AE33}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Discount.API", "Services\Discount\Discount.API\Discount.API.csproj", "{25BB43CF-E1DA-4C8C-8F68-787EC5995CBA}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Discount.API", "Services\Discount\Discount.API\Discount.API.csproj", "{25BB43CF-E1DA-4C8C-8F68-787EC5995CBA}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Discount.GRPC", "Services\Discount\Discount.GRPC\Discount.GRPC.csproj", "{23B12195-9789-47D5-A5E6-EED7E75F0739}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -41,6 +43,10 @@ Global
 		{25BB43CF-E1DA-4C8C-8F68-787EC5995CBA}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{25BB43CF-E1DA-4C8C-8F68-787EC5995CBA}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{25BB43CF-E1DA-4C8C-8F68-787EC5995CBA}.Release|Any CPU.Build.0 = Release|Any CPU
+		{23B12195-9789-47D5-A5E6-EED7E75F0739}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{23B12195-9789-47D5-A5E6-EED7E75F0739}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{23B12195-9789-47D5-A5E6-EED7E75F0739}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{23B12195-9789-47D5-A5E6-EED7E75F0739}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -52,6 +58,7 @@ Global
 		{C27813E5-8570-4534-803B-2BE6EC7DEE77} = {A7DFC266-C909-4FC3-9452-D141F3A24CE0}
 		{AE390F43-2BD3-4AAF-8552-6A6FA446AE33} = {7CDF7386-E686-4927-BAA0-DC7FCEB58FE4}
 		{25BB43CF-E1DA-4C8C-8F68-787EC5995CBA} = {AE390F43-2BD3-4AAF-8552-6A6FA446AE33}
+		{23B12195-9789-47D5-A5E6-EED7E75F0739} = {AE390F43-2BD3-4AAF-8552-6A6FA446AE33}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {AD13F3D6-15A6-4CF5-A0B8-78AC86657E35}

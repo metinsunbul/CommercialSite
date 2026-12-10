@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+option csharp_namespace = "Discount.GRPC.Protos";
+
+service DiscountProtoService {
+	rpc GetDiscount(GetDiscountRequest) returns (ProductdiscountModel);
+	rpc CreateDiscount(CreateDiscountRequest) returns (ProductdiscountModel);
+	rpc UpdateDiscount(UpdateDiscountRequest) returns (ProductdiscountModel);
+	rpc DeleteDiscount(DeleteDiscountRequest) returns (DeletediscountResponse);
+}
+
+
+
+message GetDiscountRequest{
+	string productName = 1;
+}
+
+message ProductdiscountModel{
+	int32 id = 1;
+	string productName = 2;
+	string Description = 3;
+	int32 amount = 4;
+}
+
+message CreateDiscountRequest{
+	ProductdiscountModel Productdiscount = 1;
+}
+
+message UpdateDiscountRequest{
+	ProductdiscountModel Productdiscount = 1;
+}
+
+message DeleteDiscountRequest{
+	string productName = 1;
+}
+
+message DeletediscountResponse{
+	bool success = 1;
+}
