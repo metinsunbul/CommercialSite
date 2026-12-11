@@ -6,6 +6,9 @@ services:
     image: mongo:7.0
   basketdb:
     image: redis:alpine
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+
   discountdb:
     image: postgres:16-alpine
   pgadmin:

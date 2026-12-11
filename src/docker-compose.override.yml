@@ -9,11 +9,33 @@ services:
       - "27017:27017"
     volumes:
       - mongo_data:/data/db
+  mongo-express:
+    image: mongo-express
+    container_name: mongo-express
+    restart: always
+    ports:
+      - "8082:8081"
+    environment:
+      - ME_CONFIG_MONGODB_SERVER=catalogdb
+      - ME_CONFIG_BASICAUTH=false
+    depends_on:
+      - catalogdb
+ 
   basketdb:
     container_name: basketdb
     restart: always
     ports:
       - "6379:6379"
+  redis-commander:
+    container_name: redis-commander
+    restart: always
+    environment:
+      - REDIS_HOSTS=basket:basketdb:6379
+    ports:
+      - "8081:8081"
+    depends_on:
+      - basketdb
+
   discountdb:
     container_name: discountdb
     environment:
