@@ -1,0 +1,29 @@
+﻿Hatanın nedeni, GitHub Push Protection özelliğinin son commit'inizde yer alan bir SendGrid API anahtarını tespit edip güvenliğinizi korumak amacıyla gönderimi (push) engellemiş olmasıdır.
+Çıktıya göre bu anahtar şu konumda yer alıyor:
+• Dosya: src/Services/Order/Order.API/appsettings.json (10. satır)
+• Commit: 731e8ff0 (En son yaptığınız commit)
+Deponuz (CommercialSite) herkese açık (Public) olduğu için bu anahtarı GitHub'a göndermek ciddi bir güvenlik riski oluşturur. Sorunu çözmek için anahtarı commit geçmişinden temizlemeniz gerekir:
+
+1. Adım: Anahtarı Koddan Temizleyin
+
+1. Visual Studio'da src/Services/Order/Order.API/appsettings.json dosyasını açın ve 10. satırdaki SendGrid API anahtarını silip yerine boş bir değer (örneğin "" veya "YOUR_SENDGRID_API_KEY") yazın.
+2. Dosyayı kaydedin (Ctrl + S).
+3. (Öneri) Gerçek anahtarınızı güvenli tutmak için projeye sağ tıklayıp Manage User Secrets seçeneğini kullanabilir veya anahtarı ortam değişkeni (Environment Variable) olarak tanımlayabilirsiniz.
+
+2. Adım: Son Commit'i Güncelleyin (Amend)
+
+Anahtar en son commit'te (731e8ff0) eklendiği için geçmişi baştan yazmanıza gerek yoktur, sadece son commit'i güncellemeniz yeterlidir:
+Visual Studio Arayüzü ile:
+1. Sağ taraftaki Git Changes penceresini açın.
+2. Değiştirdiğiniz appsettings.json dosyasının yanındaki + işaretine tıklayarak Staged (Hazırlanan) alanına alın.
+3. Commit mesajı kutusunun sağ altındaki Amend (Düzelt) kutucuğunu işaretleyin.
+4. Commit Staged butonuna basın.
+5. Üst kısımdaki Push (yukarı ok) simgesine tıklayarak gönderimi tekrar deneyin.
+Terminal (Developer PowerShell) ile:
+Visual Studio alt menüsündeki Developer PowerShell sekmesine geçip sırasıyla şu komutları çalıştırabilirsiniz:
+powershell
+git add src/Services/Order/Order.API/appsettings.json
+git commit --amend --no-edit
+git push
+Kodu dikkatli kullanın.
+(Not: Eğer anahtar sadece sahte/test amaçlı bir metinse ve kesinlikle gönderilmesine izin vermek istiyorsanız, hata çıktısındaki unblock-secret bağlantısına tıklayıp It's used in tests veya It's a false positive seçeneğiyle engeli kaldırabilirsiniz; ancak gerçek bir anahtarsa mutlaka yukarıdaki adımlarla kaldırıp SendGrid panelinden anahtarı yenilemelisiniz.)
