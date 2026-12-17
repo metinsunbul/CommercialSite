@@ -61,7 +61,7 @@ services:
   orderdb:
     container_name: orderdb
     environment:
-      SA_PASSWORD: "Kbugra20142017."
+      SA_PASSWORD: "${DB_PASSWORD}"
       ACCEPT_EULA: "Y"
     restart: always
     ports:
