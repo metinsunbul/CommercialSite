@@ -1,4 +1,4 @@
-version: '3.4'
+﻿version: '3.4'
 
 services:
   
@@ -136,6 +136,20 @@ services:
       - orderdb
     ports:
       - "10004:80"
-    volumes:
-      - ${APPDATA}/Microsoft/UserSecrets:/home/app/.microsoft/usersecrets:ro
-      - ${APPDATA}/Microsoft/UserSecrets:/root/.microsoft/usersecrets:ro
+    # volumes:
+      # - ${APPDATA}/Microsoft/UserSecrets:/home/app/.microsoft/usersecrets:ro 
+      # - ${APPDATA}/Microsoft/UserSecrets:/root/.microsoft/usersecrets:ro
+
+#Yukaradli volumes değerlere  UserSecrets yolunu temsil eder ve oraya mount eder.Bu değerleri ordan okur.
+
+# Paylaştığınız yeni görseldeki .env dosyanızda Server=orderdb olarak doğru tanımlama yapmışsınız, ancak önceki görseldeki secrets.json dosyanız Docker konteynerine bağlandığı (mount edildiği) sürece .env dosyanızdaki Server=orderdb ayarı çalışmayacaktır.
+# Kritik Çakışma: Neden secrets.json .env Dosyasını Ezer?
+# ASP.NET Core (ASPNETCORE_ENVIRONMENT=Development modunda) yapılandırma ayarlarını belirli bir öncelik sırasıyla yükler:
+# 1. appsettings.json
+# 2. appsettings.Development.json
+# 3. Environment Variables (.env dosyanızdan gelenler)
+# 4. User Secrets (secrets.json dosyanızdan gelenler) — En yüksek önceliğe sahiptir.
+# docker-compose.override.yml dosyanızdaki volumes: satırları yerel secrets.json dosyanızı konteynerin içine bağladığı için, uygulama .env dosyasındaki Server=orderdb değerini okusa bile hemen ardından secrets.json içindeki Server=localhost değeriyle üzerine yazar ve Docker içinde veritabanına bağlanamazsınız.
+# Çözüm İçin Yapmanız Gerekenler
+# • volumes: Satırlarını Kaldırın veya Yorum Satırına Alın: docker-compose.override.yml dosyanızdaki 139–141. satırları (volumes: ve altındaki iki - ${APPDATA}... satırını) # ile yorum satırına alın. Böylece Docker sadece .env dosyanızı kullanır ve Visual Studio'da yerel çalıştırırken (Docker dışı) secrets.json dosyanız Server=localhost ile çalışmaya devam eder. 
+
