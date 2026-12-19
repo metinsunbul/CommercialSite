@@ -35,9 +35,9 @@ namespace Application.Features.Commands.Orders.CheckoutOrder
             RuleFor(p => p.Country)
                 .NotEmpty().WithMessage("Ülke seçimi zorunludur.");
 
-            RuleFor(p => p.ZipCode)
-                .NotEmpty().WithMessage("Posta kodu zorunludur.")
-                .MaximumLength(10).WithMessage("Posta kodu en fazla 10 karakter olabilir.");
+            //RuleFor(p => p.ZipCode)
+            //    .NotEmpty().WithMessage("Posta kodu zorunludur.")
+            //    .MaximumLength(10).WithMessage("Posta kodu en fazla 10 karakter olabilir.");
 
             // Ödeme Yöntemi Doğrulaması
             RuleFor(p => p.PaymentMethod)
