@@ -1,4 +1,4 @@
-pipeline {
+﻿pipeline {
     agent any
 
     environment {
@@ -61,43 +61,43 @@ pipeline {
         }
 
         stage('Deploy to Kubernetes') {
-            steps {
-                withCredentials([
-                    file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE'),
-                    file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')
-                ]) {
-                    sh '''
-                        export KUBECONFIG="$KUBECONFIG_FILE"
+        steps {
+            withCredentials([
+                file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE'),
+                file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')
+            ]) {
+                sh '''
+                    export KUBECONFIG="$KUBECONFIG_FILE"
 
-                        # 1. Load secrets from your existing Jenkins env file into a Kubernetes Secret
-                        set -a
-                        . "$ENV_FILE"
-                        set +a
+                    # 1. .env dosyasından sadece DB_PASSWORD değerini güvenli şekilde al (loglara basmadan)
+                    set +x
+                    DB_PASSWORD=$(grep -E '^DB_PASSWORD=' "$ENV_FILE" | cut -d '=' -f2- | tr -d '\r"')
 
-                        kubectl create secret generic order-secrets \
-                          --from-literal=SA_PASSWORD="${DB_PASSWORD}" \
-                          --from-literal=OrderingConnectionString="Server=orderdb-srv;Database=OrderDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True;" \
-                          --dry-run=client -o yaml | kubectl apply -f -
+                    kubectl create secret generic order-secrets \
+                        --from-literal=SA_PASSWORD="${DB_PASSWORD}" \
+                        --from-literal=OrderingConnectionString="Server=orderdb-srv;Database=OrderDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True;" \
+                        --dry-run=client -o yaml | kubectl apply -f -
+                    set -x
 
-                        # 2. Apply all database and microservice Kubernetes manifests
-                        kubectl apply -f k8s/
+                    # 2. Apply all database and microservice Kubernetes manifests
+                    kubectl apply -f k8s/
 
-                        # 3. Roll out the newly built :v${BUILD_NUMBER} images
-                        kubectl set image deployment/catalog-depl       catalog-api=${DOCKER_REGISTRY}catalogapi:v${BUILD_NUMBER}
-                        kubectl set image deployment/basket-depl        basket-api=${DOCKER_REGISTRY}basketapi:v${BUILD_NUMBER}
-                        kubectl set image deployment/discount-depl      discount-api=${DOCKER_REGISTRY}discountapi:v${BUILD_NUMBER}
-                        kubectl set image deployment/discount-grpc-depl discount-grpc=${DOCKER_REGISTRY}discountgrpc:v${BUILD_NUMBER}
-                        kubectl set image deployment/order-depl         order-api=${DOCKER_REGISTRY}orderapi:v${BUILD_NUMBER}
+                    # 3. Roll out the newly built :v${BUILD_NUMBER} images
+                    kubectl set image deployment/catalog-depl       catalog-api=${DOCKER_REGISTRY}catalogapi:v${BUILD_NUMBER}
+                    kubectl set image deployment/basket-depl        basket-api=${DOCKER_REGISTRY}basketapi:v${BUILD_NUMBER}
+                    kubectl set image deployment/discount-depl      discount-api=${DOCKER_REGISTRY}discountapi:v${BUILD_NUMBER}
+                    kubectl set image deployment/discount-grpc-depl discount-grpc=${DOCKER_REGISTRY}discountgrpc:v${BUILD_NUMBER}
+                    kubectl set image deployment/order-depl         order-api=${DOCKER_REGISTRY}orderapi:v${BUILD_NUMBER}
 
-                        # 4. Verify every deployment completes its rollout cleanly
-                        for depl in catalog-depl basket-depl discount-depl discount-grpc-depl order-depl; do
-                            kubectl rollout status deployment/$depl --timeout=120s
-                        done
-                    '''
-                }
+                    # 4. Verify every deployment completes its rollout cleanly
+                    for depl in catalog-depl basket-depl discount-depl discount-grpc-depl order-depl; do
+                        kubectl rollout status deployment/$depl --timeout=120s
+                    done
+                '''
             }
         }
     }
+
 
     post {
         always {
