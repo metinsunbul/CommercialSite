@@ -1,4 +1,9 @@
-﻿# Ortam ve Gizli Bilgiler (Secrets)
+﻿# Kubernetes & Environment Secrets
+docker-kubeconfig
+*kubeconfig*
+
+
+# Ortam ve Gizli Bilgiler (Secrets)
 .env
 .env.*
 *.env

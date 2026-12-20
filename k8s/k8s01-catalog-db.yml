@@ -1,0 +1,52 @@
+﻿# 1. Database Manifests (k8s/01-catalog-db.yaml through 04-order-db.yaml)
+# k8s/01-catalog-db.yaml (MongoDB + PersistentVolumeClaim + Service)
+
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mongo-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalogdb-depl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: catalogdb
+  template:
+    metadata:
+      labels:
+        app: catalogdb
+    spec:
+      containers:
+        - name: catalogdb
+          image: mongo:7.0
+          ports:
+            - containerPort: 27017
+          volumeMounts:
+            - name: mongo-storage
+              mountPath: /data/db
+      volumes:
+        - name: mongo-storage
+          persistentVolumeClaim:
+            claimName: mongo-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalogdb-srv
+spec:
+  selector:
+    app: catalogdb
+  ports:
+    - protocol: TCP
+      port: 27017
+      targetPort: 27017

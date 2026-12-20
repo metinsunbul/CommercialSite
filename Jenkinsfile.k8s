@@ -1,0 +1,109 @@
+pipeline {
+    agent any
+
+    environment {
+        DOCKER_REGISTRY = 'kbugra2014/commercialsite-'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build') {
+            steps {
+                dir('src') {
+                    sh '''
+                        docker build -t ${DOCKER_REGISTRY}catalogapi:latest   -f Services/Catalog/Catalog.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}basketapi:latest    -f Services/Basket/Basket.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountapi:latest  -f Services/Discount/Discount.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountgrpc:latest -f Services/Discount/Discount.GRPC/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}orderapi:latest     -f Services/Order/Order.API/Dockerfile .
+                    '''
+                }
+            }
+        }
+
+        stage('Test') {
+            steps {
+                dir('src') {
+                    sh '''
+                        docker rm -f dotnet-test || true
+                        docker create --name dotnet-test -w /src mcr.microsoft.com/dotnet/sdk:7.0 dotnet test commercial-site.sln
+                        docker cp . dotnet-test:/src
+                        docker start -a dotnet-test
+                    '''
+                }
+            }
+            post {
+                always {
+                    sh 'docker rm -f dotnet-test || true'
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+                        for service in catalogapi basketapi discountapi discountgrpc orderapi; do
+                            docker tag ${DOCKER_REGISTRY}${service}:latest ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:latest
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                withCredentials([
+                    file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE'),
+                    file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')
+                ]) {
+                    sh '''
+                        export KUBECONFIG="$KUBECONFIG_FILE"
+
+                        # 1. Load secrets from your existing Jenkins env file into a Kubernetes Secret
+                        set -a
+                        . "$ENV_FILE"
+                        set +a
+
+                        kubectl create secret generic order-secrets \
+                          --from-literal=SA_PASSWORD="${DB_PASSWORD}" \
+                          --from-literal=OrderingConnectionString="Server=orderdb-srv;Database=OrderDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True;" \
+                          --dry-run=client -o yaml | kubectl apply -f -
+
+                        # 2. Apply all database and microservice Kubernetes manifests
+                        kubectl apply -f k8s/
+
+                        # 3. Roll out the newly built :v${BUILD_NUMBER} images
+                        kubectl set image deployment/catalog-depl       catalog-api=${DOCKER_REGISTRY}catalogapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/basket-depl        basket-api=${DOCKER_REGISTRY}basketapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-depl      discount-api=${DOCKER_REGISTRY}discountapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-grpc-depl discount-grpc=${DOCKER_REGISTRY}discountgrpc:v${BUILD_NUMBER}
+                        kubectl set image deployment/order-depl         order-api=${DOCKER_REGISTRY}orderapi:v${BUILD_NUMBER}
+
+                        # 4. Verify every deployment completes its rollout cleanly
+                        for depl in catalog-depl basket-depl discount-depl discount-grpc-depl order-depl; do
+                            kubectl rollout status deployment/$depl --timeout=120s
+                        done
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker rm -f dotnet-test || true'
+            sh 'docker logout || true'
+            sh 'docker image prune -f'
+        }
+    }
+}

@@ -1,0 +1,60 @@
+﻿# k8s/04-order-db.yaml (SQL Server + PersistentVolumeClaim + Service)
+# (Note: The order-secrets Secret is intentionally omitted here because Jenkinsfile.k8s creates and updates it dynamically from your commercial-site-env credential before applying this folder.)
+
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mssql-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orderdb-depl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orderdb
+  template:
+    metadata:
+      labels:
+        app: orderdb
+    spec:
+      containers:
+        - name: orderdb
+          image: https://microsoft.com
+          env:
+            - name: ACCEPT_EULA
+              value: "Y"
+            - name: SA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: order-secrets
+                  key: SA_PASSWORD
+          ports:
+            - containerPort: 1433
+          volumeMounts:
+            - name: mssql-storage
+              mountPath: /var/opt/mssql
+      volumes:
+        - name: mssql-storage
+          persistentVolumeClaim:
+            claimName: mssql-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orderdb-srv
+spec:
+  selector:
+    app: orderdb
+  ports:
+    - protocol: TCP
+      port: 1433
+      targetPort: 1433

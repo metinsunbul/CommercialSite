@@ -1,0 +1,39 @@
+﻿# k8s/08-discount-grpc.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: discount-grpc-depl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: discount-grpc
+  template:
+    metadata:
+      labels:
+        app: discount-grpc
+    spec:
+      containers:
+        - name: discount-grpc
+          image: kbugra2014/commercialsite-discountgrpc:latest
+          imagePullPolicy: Always
+          env:
+            - name: ASPNETCORE_ENVIRONMENT
+              value: "Development"
+            - name: DatabaseSettings__ConnectionString
+              value: "Server=discountdb-srv;Port=5432;Database=DiscountDb;User Id=admin;Password=admin1234"
+          ports:
+            - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: discount-grpc-srv
+spec:
+  type: ClusterIP
+  selector:
+    app: discount-grpc
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 80
