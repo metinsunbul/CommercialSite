@@ -82,6 +82,7 @@
                         # 2. Apply all database and microservice Kubernetes manifests
                         kubectl apply -f k8s/
 
+
                         # 3. Roll out the newly built :v${BUILD_NUMBER} images
                         kubectl set image deployment/catalog-depl       catalog-api=${DOCKER_REGISTRY}catalogapi:v${BUILD_NUMBER}
                         kubectl set image deployment/basket-depl        basket-api=${DOCKER_REGISTRY}basketapi:v${BUILD_NUMBER}
