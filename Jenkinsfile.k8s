@@ -264,13 +264,13 @@ pipeline {
 
 How It Works on a Single Branch (main)
 
-• When you push with [compose] in your commit message (e.g., git commit -m "update catalog [compose]"):
-	• commercial-site-cicd automatically shuts down Kubernetes (kubectl delete -f k8s/ --ignore-not-found) and deploys Docker Compose.
-	• CommercialSite-K8s sees [compose] and skips immediately.
-• When you push with [k8s] in your commit message (e.g., git commit -m "update order api [k8s]"):
-	• CommercialSite-K8s automatically shuts down Docker Compose (docker compose down) and deploys Kubernetes.
-	• commercial-site-cicd sees [k8s] and skips immediately.
-• If you push without any tag, it checks which environment is currently running (just like your current setup) and runs that one!
+â€¢ When you push with [compose] in your commit message (e.g., git commit -m "update catalog [compose]"):
+	â€¢ commercial-site-cicd automatically shuts down Kubernetes (kubectl delete -f k8s/ --ignore-not-found) and deploys Docker Compose.
+	â€¢ CommercialSite-K8s sees [compose] and skips immediately.
+â€¢ When you push with [k8s] in your commit message (e.g., git commit -m "update order api [k8s]"):
+	â€¢ CommercialSite-K8s automatically shuts down Docker Compose (docker compose down) and deploys Kubernetes.
+	â€¢ commercial-site-cicd sees [k8s] and skips immediately.
+â€¢ If you push without any tag, it checks which environment is currently running (just like your current setup) and runs that one!
 
 
 */

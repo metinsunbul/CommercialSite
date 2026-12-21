@@ -1,0 +1,28 @@
+﻿Jenkinsfile.k8s was saved with Windows UTF-16 encoding instead of UTF-8, which caused Jenkins to crash immediately with java.nio.charset.MalformedInputException: Input length = 1 before any stage could even start.
+Notice why Jenkinsfile (Docker Compose) worked fine while Jenkinsfile.k8s threw that error: when you copied and saved Jenkinsfile.k8s in Windows/Visual Studio, it saved as UTF-16 LE instead of UTF-8.
+
+How to Fix It in 10 Seconds
+
+
+Option 1: Fix via PowerShell (Fastest)
+
+Run these two commands in your PowerShell window (PS C:\Users\assa\source\repos\CommercialSite>) to re-save both Jenkinsfile and Jenkinsfile.k8s as clean UTF-8 without BOM and push:
+powershell
+# Re-save Jenkinsfile.k8s as clean UTF-8
+$content = Get-Content -Path "Jenkinsfile.k8s" -Raw
+[System.IO.File]::WriteAllText("$PWD\Jenkinsfile.k8s", $content, (New-Object System.Text.UTF8Encoding $false))
+
+# Push the fixed file
+git add Jenkinsfile.k8s
+git commit -m "Fix Jenkinsfile.k8s UTF-8 encoding [k8s]"
+git push
+Kodu dikkatli kullanın.
+
+Option 2: Fix in Visual Studio / VS Code
+
+1. Open Jenkinsfile.k8s in your editor.
+2. Look at the bottom-right status bar (or File > Save Jenkinsfile.k8s As... > Save with Encoding).
+3. Change the encoding from UTF-16 to UTF-8 and save.
+4. Run git add Jenkinsfile.k8s, git commit -m "Fix encoding [k8s]", and git push.
+(Also double-check that https://microsoft.com in your Test stage of Jenkinsfile.k8s says https://microsoft.com—not https://microsoft.com—before you push!)
+After converting Jenkinsfile.k8s to UTF-8 and pushing, let me know if CommercialSite-K8s gets past checkout and deploys your pods!
