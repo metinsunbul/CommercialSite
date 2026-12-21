@@ -265,7 +265,7 @@ pipeline {
                 dir('src') {
                     sh '''
                         docker rm -f dotnet-test-compose || true
-                        docker create --name dotnet-test-compose -w /src https://microsoft.com dotnet test commercial-site.sln
+                        docker create --name dotnet-test-compose -w /src mcr.microsoft.com/dotnet/sdk:7.0 dotnet test commercial-site.sln
                         docker cp . dotnet-test-compose:/src
                         docker start -a dotnet-test-compose
                         docker rm -f dotnet-test-compose

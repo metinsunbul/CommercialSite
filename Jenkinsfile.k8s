@@ -338,7 +338,7 @@ pipeline {
                 dir('src') {
                     sh '''
                         docker rm -f dotnet-test-k8s || true
-                        docker create --name dotnet-test-k8s -w /src https://microsoft.com dotnet test commercial-site.sln
+                        docker create --name dotnet-test-k8s -w /src mcr.microsoft.com/dotnet/sdk:7.0 dotnet test commercial-site.sln
                         docker cp . dotnet-test-k8s:/src
                         docker start -a dotnet-test-k8s
                     '''

@@ -44,6 +44,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution 
 		CICDNOTES.txt = CICDNOTES.txt
 		how Swith between pipeline docker compose and kubernetes.txt = how Swith between pipeline docker compose and kubernetes.txt
 		Note about How to stop ci cd pipeline simultaneously.txt = Note about How to stop ci cd pipeline simultaneously.txt
+		Note About Saving Jenkins utf-8 encoding.txt = Note About Saving Jenkins utf-8 encoding.txt
 		NotesAndtroubleshoot.txt = NotesAndtroubleshoot.txt
 	EndProjectSection
 EndProject
