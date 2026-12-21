@@ -1,0 +1,1469 @@
+﻿To stop your Jenkins server from running out of memory when both pipelines trigger on the same GitHub push, I would use the Lockable Resources plugin to force them to run one after another, or chain them so the Kubernetes pipeline only runs after the Docker Compose pipeline finishes.
+Look at your build logs: both commercial-site-cicd (Build #11 at 00:50) and CommercialSite-K8s (Build #16 at 00:50) triggered simultaneously and failed during the Test stage after 2–4 seconds—classic signs of an out-of-memory (OOM) crash.
+
+Option 1: Queue them with a shared lock (Best for independent pipelines)
+
+If you want both pipelines to react to GitHub webhooks independently without overlapping, use the Lockable Resources plugin. When a commit arrives, both will trigger, one will run, and the second will pause safely until the first finishes.
+1. Go to Manage Jenkins > Plugins and install Lockable Resources (if not already installed).
+2. Add an options block with the exact same lock name to both of your Jenkinsfiles:
+groovy
+pipeline {
+    agent any
+    options {
+        // Both pipelines share this exact lock name
+        lock('commercial-site-memory-lock') 
+    }
+    stages {
+        // Your existing Checkout, Build, Test, Push, and Deploy stages...
+    }
+}
+Kodu dikkatli kullanın.
+
+Option 2: Chain them sequentially (Best if K8s depends on Docker Compose)
+
+If you only want the Kubernetes pipeline to deploy after the Docker Compose pipeline passes its tests, remove the GitHub webhook trigger from CommercialSite-K8s and trigger it from the first pipeline instead.
+1. Open CommercialSite-K8s > Configure and uncheck GitHub hook trigger for GITScm polling.
+2. In your commercial-site-cicd Jenkinsfile, add a post block to trigger the Kubernetes job only on success:
+groovy
+pipeline {
+    agent any
+    stages {
+        // Your Docker Compose pipeline stages...
+    }
+    post {
+        success {
+            // Triggers the K8s pipeline after Docker Compose finishes
+            build job: 'CommercialSite-K8s', wait: false
+        }
+    }
+}
+Kodu dikkatli kullanın.
+
+Option 3: Limit global Jenkins executors (Quickest UI fix)
+
+If you don't want to edit your Jenkinsfiles right now and your Jenkins server only runs these jobs:
+1. Go to Manage Jenkins > Nodes > Built-In Node > Configure.
+2. Set Number of executors to 1.
+This guarantees Jenkins only ever runs one build at a time across the entire server.
+If you'd like help setting this up, let me know:
+• Whether you want both pipelines to run regardless (even if the first one fails) or chained
+• How much RAM your Jenkins host machine has
+I can give you the exact Jenkinsfile snippet or memory-tuning flags for your test runner.
+
+I want to run only one pipeline at a time  when docker compe up used one pipeline to run and when kubernetes aplied the other pipeline to run
+
+To automatically run only the pipeline matching whichever environment is currently active (Docker Compose vs. Kubernetes) on a GitHub push, I would use a when { expression { ... } } condition at the top of each pipeline's stages to check which deployment is running on your host.
+Both pipelines will still receive the GitHub webhook at the same time, so you should still use a shared lock (or set executors to 1) so the inactive pipeline doesn't overlap for a few seconds while checking the environment. However, the inactive pipeline will immediately skip all heavy stages (Build, Test, Push, Deploy) and exit in under a second using zero extra RAM.
+
+Step 1: Update your Docker Compose Jenkinsfile (commercial-site-cicd)
+
+Add a stage or when condition that checks if your Docker Compose containers are running (using docker compose ps or docker ps), and skips everything if they aren't.
+groovy
+pipeline {
+    agent any
+    options {
+        // Ensures they don't even check the environment at the exact same millisecond
+        lock('env-check-lock') 
+    }
+    stages {
+        stage('Check Environment') {
+            steps {
+                script {
+                    // Returns true if any docker compose service is currently running
+                    // Replace 'your-service-name' with one of your compose container/service names
+                    env.IS_COMPOSE_ACTIVE = sh(
+                        script: "docker ps --format '{{.Names}}' | grep -q 'your-service-name'",
+                        returnStatus: true
+                    ) == 0
+                }
+            }
+        }
+        stage('Checkout') {
+            when { expression { env.IS_COMPOSE_ACTIVE == 'true' } }
+            steps {
+                // Your existing Checkout steps
+            }
+        }
+        stage('Build') {
+            when { expression { env.IS_COMPOSE_ACTIVE == 'true' } }
+            steps {
+                // Your existing Build steps
+            }
+        }
+        stage('Test') {
+            when { expression { env.IS_COMPOSE_ACTIVE == 'true' } }
+            steps {
+                // Your existing Test steps
+            }
+        }
+        stage('Push to Docker Hub') {
+            when { expression { env.IS_COMPOSE_ACTIVE == 'true' } }
+            steps {
+                // Your existing Push steps
+            }
+        }
+        stage('Deploy') {
+            when { expression { env.IS_COMPOSE_ACTIVE == 'true' } }
+            steps {
+                // Your existing Deploy steps
+            }
+        }
+    }
+}
+Kodu dikkatli kullanın.
+
+Step 2: Update your Kubernetes Jenkinsfile (CommercialSite-K8s)
+
+Do the exact opposite in your Kubernetes pipeline: check if your Kubernetes deployment or pods exist (kubectl get pods), and skip all stages if Kubernetes isn't active.
+groovy
+pipeline {
+    agent any
+    options {
+        lock('env-check-lock')
+    }
+    stages {
+        stage('Check Environment') {
+            steps {
+                script {
+                    // Checks if your Kubernetes deployment/pods are currently active
+                    // Replace 'your-deployment-name' (and add -n your-namespace if needed)
+                    env.IS_K8S_ACTIVE = sh(
+                        script: "kubectl get deployment your-deployment-name > /dev/null 2>&1",
+                        returnStatus: true
+                    ) == 0
+                }
+            }
+        }
+        stage('Checkout') {
+            when { expression { env.IS_K8S_ACTIVE == 'true' } }
+            steps {
+                // Your existing Checkout steps
+            }
+        }
+        stage('Build') {
+            when { expression { env.IS_K8S_ACTIVE == 'true' } }
+            steps {
+                // Your existing Build steps
+            }
+        }
+        stage('Test') {
+            when { expression { env.IS_K8S_ACTIVE == 'true' } }
+            steps {
+                // Your existing Test steps
+            }
+        }
+        stage('Push to Docker Hub') {
+            when { expression { env.IS_K8S_ACTIVE == 'true' } }
+            steps {
+                // Your existing Push steps
+            }
+        }
+        stage('Deploy to Kubernetes') {
+            when { expression { env.IS_K8S_ACTIVE == 'true' } }
+            steps {
+                // Your existing K8s Deploy steps
+            }
+        }
+    }
+}
+Kodu dikkatli kullanın.
+
+Alternative: Combine them into a single Jenkinsfile
+
+If both pipelines live in the same Git repository, maintaining one Jenkinsfile is even cleaner and avoids triggering two jobs on every commit:
+• Use one Jenkins job connected to GitHub.
+• Run the Check Environment stage first.
+• Use when { expression { env.IS_COMPOSE_ACTIVE == 'true' } } on your Docker Compose deploy stage, and when { expression { env.IS_K8S_ACTIVE == 'true' } } on your Kubernetes deploy stage.
+If you share your current Jenkinsfiles (or tell me the container/deployment names you use in Docker Compose and Kubernetes), I can write the exact copy-pasteable Jenkinsfile code for you.
+
+pipeline {
+    agent any
+
+    environment {
+        COMPOSE_PROJECT_NAME = 'commercial-site'
+        DOCKER_REGISTRY = 'kbugra2014/commercialsite-'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build') {
+            steps {
+                dir('src') {
+                    sh 'docker compose -f docker-compose.yml -f docker-compose.override.yml build'
+                }
+            }
+        }
+
+        stage('Test') {
+            steps {
+                dir('src') {
+                    sh '''
+                        docker rm -f dotnet-test || true
+                        docker create --name dotnet-test -w /src mcr.microsoft.com/dotnet/sdk:7.0 dotnet test commercial-site.sln
+                        docker cp . dotnet-test:/src
+                        docker start -a dotnet-test
+                        docker rm -f dotnet-test
+                    '''
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+                        for service in catalogapi basketapi discountapi discountgrpc orderapi; do
+                            docker tag ${DOCKER_REGISTRY}${service}:latest ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:latest
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                dir('src') {
+                    withCredentials([file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')]) {
+                        sh '''
+                            cp "$ENV_FILE" .env
+                            docker compose -f docker-compose.yml -f docker-compose.override.yml up -d --remove-orphans
+                        '''
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            dir('src') {
+                sh 'rm -f .env'
+            }
+            sh 'docker rm -f dotnet-test || true'
+            sh 'docker logout || true'
+            sh 'docker image prune -f'
+        }
+    }
+}
+k8s   pipeline {
+    agent any
+
+    environment {
+        DOCKER_REGISTRY = 'kbugra2014/commercialsite-'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build') {
+            steps {
+                dir('src') {
+                    sh '''
+                        docker build -t ${DOCKER_REGISTRY}catalogapi:latest   -f Services/Catalog/Catalog.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}basketapi:latest    -f Services/Basket/Basket.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountapi:latest  -f Services/Discount/Discount.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountgrpc:latest -f Services/Discount/Discount.GRPC/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}orderapi:latest     -f Services/Order/Order.API/Dockerfile .
+                    '''
+                }
+            }
+        }
+
+        stage('Test') {
+            steps {
+                dir('src') {
+                    sh '''
+                        docker rm -f dotnet-test || true
+                        docker create --name dotnet-test -w /src mcr.microsoft.com/dotnet/sdk:7.0 dotnet test commercial-site.sln
+                        docker cp . dotnet-test:/src
+                        docker start -a dotnet-test
+                    '''
+                }
+            }
+            post {
+                always {
+                    sh 'docker rm -f dotnet-test || true'
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+                        for service in catalogapi basketapi discountapi discountgrpc orderapi; do
+                            docker tag ${DOCKER_REGISTRY}${service}:latest ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:latest
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                withCredentials([
+                    file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE'),
+                    file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')
+                ]) {
+                    sh '''
+                        export KUBECONFIG="$KUBECONFIG_FILE"
+
+                        # 1. Load only DB_PASSWORD safely without sourcing semicolons
+                        set +x
+                        DB_PASSWORD=$(grep -E '^DB_PASSWORD=' "$ENV_FILE" | cut -d '=' -f2- | tr -d '\r"')
+
+                        kubectl create secret generic order-secrets \
+                            --from-literal=SA_PASSWORD="${DB_PASSWORD}" \
+                            --from-literal=OrderingConnectionString="Server=orderdb-srv;Database=OrderDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True;" \
+                            --dry-run=client -o yaml | kubectl apply -f -
+                        set -x
+
+                        # 2. Apply all database and microservice Kubernetes manifests
+                        kubectl apply -f k8s/
+
+
+                        # 3. Roll out the newly built :v${BUILD_NUMBER} images
+                        kubectl set image deployment/catalog-depl       catalog-api=${DOCKER_REGISTRY}catalogapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/basket-depl        basket-api=${DOCKER_REGISTRY}basketapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-depl      discount-api=${DOCKER_REGISTRY}discountapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-grpc-depl discount-grpc=${DOCKER_REGISTRY}discountgrpc:v${BUILD_NUMBER}
+                        kubectl set image deployment/order-depl         order-api=${DOCKER_REGISTRY}orderapi:v${BUILD_NUMBER}
+
+                        # 4. Verify every deployment completes its rollout cleanly
+                        for depl in catalog-depl basket-depl discount-depl discount-grpc-depl order-depl; do
+                            kubectl rollout status deployment/$depl --timeout=120s
+                        done
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker rm -f dotnet-test || true'
+            sh 'docker logout || true'
+            sh 'docker image prune -f'
+        }
+    }
+}
+
+Since your Docker Compose pipeline sets COMPOSE_PROJECT_NAME = 'commercial-site' and your Kubernetes pipeline uses kubeconfig-creds and deployment/catalog-depl, you can check those exact resources at the start of each Jenkinsfile so only the active environment runs its build, test, and deploy stages.
+Notice also why both pipelines crashed earlier: both pipelines create a container with the exact same hardcoded name (--name dotnet-test). When triggered together, they collided on dotnet-test and exhausted RAM at the same time.
+
+1. Docker Compose Jenkinsfile (commercial-site-cicd)
+
+This checks if any running Docker containers belong to your commercial-site Compose project. If not, it skips everything cleanly.
+groovy
+pipeline {
+    agent any
+
+    options {
+        // Prevents simultaneous execution/collisions on the host
+        lock('commercial-site-pipeline-lock')
+    }
+
+    environment {
+        COMPOSE_PROJECT_NAME = 'commercial-site'
+        DOCKER_REGISTRY = 'kbugra2014/commercialsite-'
+    }
+
+    stages {
+        stage('Check Active Environment') {
+            steps {
+                script {
+                    // Checks if any running container has the commercial-site compose label
+                    def isComposeUp = sh(
+                        script: "docker ps --filter 'label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}' -q | grep -q .",
+                        returnStatus: true
+                    ) == 0
+
+                    env.RUN_COMPOSE = isComposeUp.toString()
+                    if (!isComposeUp) {
+                        echo "Docker Compose (${COMPOSE_PROJECT_NAME}) is not running. Skipping pipeline."
+                    }
+                }
+            }
+        }
+
+        stage('Checkout') {
+            when { expression { env.RUN_COMPOSE == 'true' } }
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build') {
+            when { expression { env.RUN_COMPOSE == 'true' } }
+            steps {
+                dir('src') {
+                    sh 'docker compose -f docker-compose.yml -f docker-compose.override.yml build'
+                }
+            }
+        }
+
+        stage('Test') {
+            when { expression { env.RUN_COMPOSE == 'true' } }
+            steps {
+                dir('src') {
+                    sh '''
+                        docker rm -f dotnet-test-compose || true
+                        docker create --name dotnet-test-compose -w /src mcr.microsoft.com/dotnet/sdk:7.0 dotnet test commercial-site.sln
+                        docker cp . dotnet-test-compose:/src
+                        docker start -a dotnet-test-compose
+                        docker rm -f dotnet-test-compose
+                    '''
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            when { expression { env.RUN_COMPOSE == 'true' } }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+                        for service in catalogapi basketapi discountapi discountgrpc orderapi; do
+                            docker tag ${DOCKER_REGISTRY}${service}:latest ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:latest
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy') {
+            when { expression { env.RUN_COMPOSE == 'true' } }
+            steps {
+                dir('src') {
+                    withCredentials([file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')]) {
+                        sh '''
+                            cp "$ENV_FILE" .env
+                            docker compose -f docker-compose.yml -f docker-compose.override.yml up -d --remove-orphans
+                        '''
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                if (env.RUN_COMPOSE == 'true') {
+                    dir('src') {
+                        sh 'rm -f .env'
+                    }
+                    sh 'docker rm -f dotnet-test-compose || true'
+                    sh 'docker logout || true'
+                    sh 'docker image prune -f'
+                }
+            }
+        }
+    }
+}
+Kodu dikkatli kullanın.
+
+2. Kubernetes Jenkinsfile (CommercialSite-K8s)
+
+This uses your kubeconfig-creds file to check if deployment/catalog-depl is currently deployed in your cluster. If Kubernetes isn't active, it skips everything cleanly.
+groovy
+pipeline {
+    agent any
+
+    options {
+        // Shares the exact same lock name as the Docker Compose pipeline
+        lock('commercial-site-pipeline-lock')
+    }
+
+    environment {
+        DOCKER_REGISTRY = 'kbugra2014/commercialsite-'
+    }
+
+    stages {
+        stage('Check Active Environment') {
+            steps {
+                withCredentials([file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE')]) {
+                    script {
+                        // Checks if catalog-depl exists in the Kubernetes cluster
+                        def isK8sActive = sh(
+                            script: 'KUBECONFIG="$KUBECONFIG_FILE" kubectl get deployment catalog-depl > /dev/null 2>&1',
+                            returnStatus: true
+                        ) == 0
+
+                        env.RUN_K8S = isK8sActive.toString()
+                        if (!isK8sActive) {
+                            echo "Kubernetes deployment (catalog-depl) not found. Skipping pipeline."
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Checkout') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                dir('src') {
+                    sh '''
+                        docker build -t ${DOCKER_REGISTRY}catalogapi:latest   -f Services/Catalog/Catalog.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}basketapi:latest    -f Services/Basket/Basket.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountapi:latest  -f Services/Discount/Discount.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountgrpc:latest -f Services/Discount/Discount.GRPC/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}orderapi:latest     -f Services/Order/Order.API/Dockerfile .
+                    '''
+                }
+            }
+        }
+
+        stage('Test') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                dir('src') {
+                    sh '''
+                        docker rm -f dotnet-test-k8s || true
+                        docker create --name dotnet-test-k8s -w /src mcr.microsoft.com/dotnet/sdk:7.0 dotnet test commercial-site.sln
+                        docker cp . dotnet-test-k8s:/src
+                        docker start -a dotnet-test-k8s
+                    '''
+                }
+            }
+            post {
+                always {
+                    sh 'docker rm -f dotnet-test-k8s || true'
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+                        for service in catalogapi basketapi discountapi discountgrpc orderapi; do
+                            docker tag ${DOCKER_REGISTRY}${service}:latest ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:latest
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                withCredentials([
+                    file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE'),
+                    file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')
+                ]) {
+                    sh '''
+                        export KUBECONFIG="$KUBECONFIG_FILE"
+
+                        # 1. Load only DB_PASSWORD safely without sourcing semicolons
+                        set +x
+                        DB_PASSWORD=$(grep -E '^DB_PASSWORD=' "$ENV_FILE" | cut -d '=' -f2- | tr -d '\r"')
+
+                        kubectl create secret generic order-secrets \
+                            --from-literal=SA_PASSWORD="${DB_PASSWORD}" \
+                            --from-literal=OrderingConnectionString="Server=orderdb-srv;Database=OrderDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True;" \
+                            --dry-run=client -o yaml | kubectl apply -f -
+                        set -x
+
+                        # 2. Apply all database and microservice Kubernetes manifests
+                        kubectl apply -f k8s/
+
+                        # 3. Roll out the newly built :v${BUILD_NUMBER} images
+                        kubectl set image deployment/catalog-depl       catalog-api=${DOCKER_REGISTRY}catalogapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/basket-depl        basket-api=${DOCKER_REGISTRY}basketapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-depl      discount-api=${DOCKER_REGISTRY}discountapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-grpc-depl discount-grpc=${DOCKER_REGISTRY}discountgrpc:v${BUILD_NUMBER}
+                        kubectl set image deployment/order-depl         order-api=${DOCKER_REGISTRY}orderapi:v${BUILD_NUMBER}
+
+                        # 4. Verify every deployment completes its rollout cleanly
+                        for depl in catalog-depl basket-depl discount-depl discount-grpc-depl order-depl; do
+                            kubectl rollout status deployment/$depl --timeout=120s
+                        done
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                if (env.RUN_K8S == 'true') {
+                    sh 'docker rm -f dotnet-test-k8s || true'
+                    sh 'docker logout || true'
+                    sh 'docker image prune -f'
+                }
+            }
+        }
+    }
+}
+Kodu dikkatli kullanın.
+
+Key Improvements Made
+
+• Shared Lock (lock('commercial-site-pipeline-lock')): Make sure the Lockable Resources plugin is installed in Jenkins; if you prefer not to install a plugin, delete the options { lock(...) } block from both files and set Number of executors = 1 under Manage Jenkins > Nodes > Built-In Node > Configure.
+• Unique Test Container Names: Renamed dotnet-test to dotnet-test-compose and dotnet-test-k8s so they can never conflict.
+• Protected post Cleanup: Wrapped the post cleanup in if (env.RUN_... == 'true') so the skipped pipeline won't run docker image prune -f while the active pipeline is building images.
+If you run into any issues after updating these files, let me know:
+• Whether the Lockable Resources plugin is installed on your Jenkins instance
+• If your Kubernetes deployments run in a custom namespace (other than default)
+I can adjust the lock or kubectl check to match your setup.
+
+ok great. Now what should I do? git push?  stop all container ? or apply kubectl
+
+First, verify your Jenkins lock setting, then start whichever environment you want active right now (either Docker Compose or Kubernetes), and finally git push your updated Jenkinsfiles.
+Because the new pipelines check which environment is already running before building, if neither is running when you push, both pipelines will skip the build.
+
+Step 1: Check your Jenkins lock setup
+
+• If you kept lock('commercial-site-pipeline-lock') in the files, make sure the Lockable Resources plugin is installed in Manage Jenkins > Plugins (otherwise the build will fail with a syntax error).
+• If you don't want to install that plugin, remove the options { lock(...) } block from both files and set Number of executors to 1 under Manage Jenkins > Nodes > Built-In Node > Configure.
+
+Step 2: Activate ONE environment on your server
+
+Choose whichever environment you want to test first, and make sure the other one is stopped:
+• If you want Docker Compose to run:
+	1. Stop Kubernetes deployments (if any are running): kubectl delete -f k8s/
+	2. Start Docker Compose manually once so Jenkins detects it:bash
+cd src
+docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
+Kodu dikkatli kullanın.
+• If you want Kubernetes to run:
+	1. Stop Docker Compose containers (if any are running):bash
+cd src
+docker compose -f docker-compose.yml -f docker-compose.override.yml down
+Kodu dikkatli kullanın.
+	2. Apply your Kubernetes manifests manually once so catalog-depl exists for Jenkins to detect:bash
+kubectl apply -f k8s/
+Kodu dikkatli kullanın.
+
+Step 3: Commit and git push
+
+Push the updated Jenkinsfiles to GitHub:
+bash
+git add .
+git commit -m "Run only active environment pipeline"
+git push
+Kodu dikkatli kullanın.
+
+What you should see in Jenkins
+
+Both pipelines will trigger from the push:
+1. The inactive pipeline will pass Check Active Environment in ~1 second and show all remaining stages as skipped (gray).
+2. The active pipeline will run Checkout, Build, Test, Push, and Deploy without running out of memory.
+After you push, let me know if both pipelines skip or if you hit any Jenkins syntax/permission errors (such as docker or kubectl permissions), and I can help troubleshoot the console log.
+
+How ? First, verify your Jenkins lock setting, then start whichever environment you want active right now (either Docker Compose or Kubernetes)
+
+Here is the exact step-by-step guide to verify the Jenkins lock setting and activate your chosen environment before pushing your code.
+
+Part 1: Verify your Jenkins Lock Setting
+
+Pick Method A or Method B (Method B is faster and requires no plugins):
+
+Method A: Check if the "Lockable Resources" plugin is installed
+
+1. In Jenkins, click Manage Jenkins on the left menu.
+2. Click Plugins > Installed plugins.
+3. Type Lockable Resources in the search box.
+	• If it appears: You are good to go! Keep the options { lock('commercial-site-pipeline-lock') } block in both Jenkinsfiles.
+	• If it does NOT appear: Either install it under Available plugins, or use Method B below.
+
+Method B: Set Executors to 1 (No plugin needed)
+
+1. Remove the options { lock('commercial-site-pipeline-lock') } block from both Jenkinsfiles.
+2. In Jenkins, go to Manage Jenkins > Nodes.
+3. Click on Built-In Node > Configure (on the left menu).
+4. Change Number of executors to 1 and click Save.
+
+Part 2: Start ONE Environment on Your Server
+
+Open a terminal on the machine where your containers/cluster run, navigate to your project's root folder, and follow only one of the options below:
+
+Option A: You want Docker Compose to run
+
+1. Shut down Kubernetes (if it's currently running):bash
+kubectl delete -f k8s/
+Kodu dikkatli kullanın.
+2. Start Docker Compose (you need a .env file in src/ for this first manual start):bash
+cd src
+docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
+Kodu dikkatli kullanın.
+3. Verify it is running:bash
+docker ps --filter "label=com.docker.compose.project=commercial-site"
+Kodu dikkatli kullanın.
+(You should see your containers listed here.)
+
+Option B: You want Kubernetes to run
+
+1. Shut down Docker Compose (if it's currently running):bash
+cd src
+docker compose -f docker-compose.yml -f docker-compose.override.yml down
+cd ..
+Kodu dikkatli kullanın.
+2. Apply Kubernetes manifests (make sure your order-secrets secret exists or create it first so pods don't fail):bash
+kubectl apply -f k8s/
+Kodu dikkatli kullanın.
+3. Verify it is running:bash
+kubectl get deployment catalog-depl
+Kodu dikkatli kullanın.
+(You should see catalog-depl listed here.)
+
+Part 3: Push to GitHub
+
+Once one environment is up and verified, push your updated Jenkinsfiles from your local machine:
+bash
+git add .
+git commit -m "Run only active environment pipeline"
+git push
+Kodu dikkatli kullanın.
+Which environment are you starting first (Docker Compose or Kubernetes)? Let me know if you see any errors when running those verification commands (docker ps or kubectl get deployment).
+Continue with Method A. The plugin is installed and Jenksin file adjusted according to your previous guide
+Since you are using Method A (with the Lockable Resources plugin installed), you do not need to change anything on that Built-In Node screen—leaving Number of executors at 2 works cleanly with lock('commercial-site-pipeline-lock').
+Follow these remaining steps to test it:
+
+1. Make sure only ONE environment is currently running on your server
+
+Open your terminal in the project root folder and pick whichever environment you want to run first:
+• To run Docker Compose (commercial-site-cicd):bash
+# Stop Kubernetes if running
+kubectl delete -f k8s/ 2>/dev/null || true
+
+# Start Docker Compose (make sure your .env file is inside src/)
+cd src
+docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
+cd ..
+Kodu dikkatli kullanın.
+• To run Kubernetes (CommercialSite-K8s):bash
+# Stop Docker Compose if running
+cd src
+docker compose -f docker-compose.yml -f docker-compose.override.yml down
+cd ..
+
+# Apply Kubernetes manifests
+kubectl apply -f k8s/
+Kodu dikkatli kullanın.
+
+2. Push your updated Jenkinsfiles to GitHub
+
+From your local repository folder, commit and push the changes:
+bash
+git add .
+git commit -m "Use lock and active environment check in Jenkinsfiles"
+git push
+Kodu dikkatli kullanın.
+
+3. Verify in Jenkins
+
+1. Both pipelines will trigger at the same time from the webhook.
+2. One will acquire commercial-site-pipeline-lock while the other waits briefly.
+3. The inactive pipeline will log "not running / not found. Skipping pipeline." and finish in ~1 second with gray skipped stages, while the active pipeline runs the full build, test, and deploy.
+After pushing, let me know what happens in the Stage View (or share the console output if either job fails or skips unexpectedly) so we can verify everything works as expected.
+Should I run the command on this path
+Yes, for docker compose, you are already in the exact right folder (...\CommercialSite\src)—your docker-compose.yml, docker-compose.override.yml, and .env are all right there.
+However, for kubectl and git push, you should move up one folder to the root directory (...\CommercialSite) since your k8s/ folder and .git root are located there. Note also that since you are in PowerShell, 2>/dev/null || true won't work like Bash.
+Run these PowerShell-compatible commands from your current ...\src> prompt:
+
+If you want to start Docker Compose:
+
+powershell
+# 1. Start Docker Compose (you are already in src\)
+docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
+
+# 2. Move up to the root folder
+cd ..
+
+# 3. Stop Kubernetes if it's running (ignore error if not deployed)
+kubectl delete -f k8s/ --ignore-not-found
+
+# 4. Push your updated Jenkinsfiles
+git add .
+git commit -m "Use lock and active environment check in Jenkinsfiles"
+git push
+Kodu dikkatli kullanın.
+
+If you want to start Kubernetes instead:
+
+powershell
+# 1. Stop Docker Compose (you are already in src\)
+docker compose -f docker-compose.yml -f docker-compose.override.yml down
+
+# 2. Move up to the root folder
+cd ..
+
+# 3. Apply Kubernetes manifests
+kubectl apply -f k8s/
+
+# 4. Push your updated Jenkinsfiles
+git add .
+git commit -m "Use lock and active environment check in Jenkinsfiles"
+git push
+Kodu dikkatli kullanın.
+(Note: Make sure your k8s/ folder and Jenkinsfiles are in C:\Users\assa\source\repos\CommercialSite\ when you run cd ...)
+Which environment did you start (Docker Compose or Kubernetes), and did the git push trigger only the active pipeline in Jenkins?
+start Kubernetes. Should I run here. By the way after some developmentI would like to docker compose in that case should I do something or is it automatically to switch to docker compose pipeline
+Yes, you are in the exact right root folder (...\CommercialSite>)—your k8s/, src/, Jenkinsfile, and Jenkinsfile.k8s are all right there.
+
+1. Run these commands right here to start Kubernetes and push:
+
+powershell
+# 1. Make sure Docker Compose is stopped
+docker compose -f src/docker-compose.yml -f src/docker-compose.override.yml down
+
+# 2. Apply your Kubernetes manifests so catalog-depl exists
+kubectl apply -f k8s/
+
+# 3. Push your updated Jenkinsfile and Jenkinsfile.k8s
+git add .
+git commit -m "Use lock and active environment check in Jenkinsfiles"
+git push
+Kodu dikkatli kullanın.
+(Note: If your Kubernetes pods need the order-secrets secret on this first manual apply, Jenkins will create it automatically as soon as git push triggers CommercialSite-K8s.)
+
+2. Switching back to Docker Compose later
+
+When you finish your Kubernetes work and want to switch back to Docker Compose, you do need to manually flip the environment once—Jenkins won't shut down Kubernetes for you.
+Whenever you want to switch to Docker Compose:
+1. Shut down Kubernetes:powershell
+kubectl delete -f k8s/
+Kodu dikkatli kullanın.
+2. Start Docker Compose once (make sure src/.env exists locally for this manual start):powershell
+docker compose -f src/docker-compose.yml -f src/docker-compose.override.yml up -d
+Kodu dikkatli kullanın.
+Once those two commands finish, every subsequent git push will automatically run only commercial-site-cicd (Docker Compose) and skip CommercialSite-K8s—until you manually switch back to Kubernetes again.
+After you run kubectl apply -f k8s/ and git push, let me know what happens in Jenkins (or share the console output if either pipeline encounters an error).
+
+What if I would like it to happen automatically, do not wish swithing every time  . Is it possible
+
+Yes, you can make switching completely automatic without running manual terminal commands by controlling the target environment from your Git repository—using either Git branches, commit message tags, or a single parameterized pipeline.
+Because Jenkins cannot read your mind to know whether you want Docker Compose or Kubernetes active on a given push, the cleanest way is to tell Jenkins via Git itself and let Jenkins tear down the inactive environment automatically.
+
+Option 1: Trigger by Git Branch (Best for normal workflow)
+
+Configure your two Jenkins jobs to watch different branches:
+• commercial-site-cicd (Docker Compose): Triggers only on pushes to dev (or compose).
+• CommercialSite-K8s (Kubernetes): Triggers only on pushes to main (or k8s).
+When commercial-site-cicd runs, it automatically runs kubectl delete -f k8s/ --ignore-not-found before starting Docker Compose. When CommercialSite-K8s runs, it automatically runs docker compose down before applying Kubernetes manifests.
+• How you switch: Just git push origin dev for Docker Compose, or git push origin main for Kubernetes.
+
+Option 2: Trigger by Commit Message Tag (Stay on one branch)
+
+Keep both jobs watching main, and add a when check for a keyword in your commit message (e.g., [k8s] vs [compose]):
+• git commit -m "fix order api [k8s]" -> Runs Kubernetes pipeline (and automatically shuts down Docker Compose).
+• git commit -m "update catalog [compose]" -> Runs Docker Compose pipeline (and automatically shuts down Kubernetes).
+
+Option 3: Merge into One Pipeline with a Manual Dropdown
+
+Combine both Jenkinsfiles into a single Jenkins pipeline with a choice parameter (TARGET_ENV: compose or k8s).
+• On normal git push, it deploys to whichever environment you set as default.
+• When you want to switch, click Build with Parameters in Jenkins, pick k8s or compose, and Jenkins swaps them automatically.
+Which automatic switching style fits your workflow best:
+• Separate Git branches (dev vs main)
+• Commit message tags ([compose] vs [k8s])
+• One combined pipeline with a dropdown parameter
+Let me know your preference and I will write the exact Jenkinsfile updates for you.
+
+For Should I undo Jenkins changes   /*
+pipeline {
+    agent any
+
+    environment {
+        DOCKER_REGISTRY = 'kbugra2014/commercialsite-'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build') {
+            steps {
+                dir('src') {
+                    sh '''
+                        docker build -t ${DOCKER_REGISTRY}catalogapi:latest   -f Services/Catalog/Catalog.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}basketapi:latest    -f Services/Basket/Basket.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountapi:latest  -f Services/Discount/Discount.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountgrpc:latest -f Services/Discount/Discount.GRPC/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}orderapi:latest     -f Services/Order/Order.API/Dockerfile .
+                    '''
+                }
+            }
+        }
+
+        stage('Test') {
+            steps {
+                dir('src') {
+                    sh '''
+                        docker rm -f dotnet-test || true
+                        docker create --name dotnet-test -w /src mcr.microsoft.com/dotnet/sdk:7.0 dotnet test commercial-site.sln
+                        docker cp . dotnet-test:/src
+                        docker start -a dotnet-test
+                    '''
+                }
+            }
+            post {
+                always {
+                    sh 'docker rm -f dotnet-test || true'
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+                        for service in catalogapi basketapi discountapi discountgrpc orderapi; do
+                            docker tag ${DOCKER_REGISTRY}${service}:latest ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:latest
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                withCredentials([
+                    file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE'),
+                    file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')
+                ]) {
+                    sh '''
+                        export KUBECONFIG="$KUBECONFIG_FILE"
+
+                        # 1. Load only DB_PASSWORD safely without sourcing semicolons
+                        set +x
+                        DB_PASSWORD=$(grep -E '^DB_PASSWORD=' "$ENV_FILE" | cut -d '=' -f2- | tr -d '\r"')
+
+                        kubectl create secret generic order-secrets \
+                            --from-literal=SA_PASSWORD="${DB_PASSWORD}" \
+                            --from-literal=OrderingConnectionString="Server=orderdb-srv;Database=OrderDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True;" \
+                            --dry-run=client -o yaml | kubectl apply -f -
+                        set -x
+
+                        # 2. Apply all database and microservice Kubernetes manifests
+                        kubectl apply -f k8s/
+
+
+                        # 3. Roll out the newly built :v${BUILD_NUMBER} images
+                        kubectl set image deployment/catalog-depl       catalog-api=${DOCKER_REGISTRY}catalogapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/basket-depl        basket-api=${DOCKER_REGISTRY}basketapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-depl      discount-api=${DOCKER_REGISTRY}discountapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-grpc-depl discount-grpc=${DOCKER_REGISTRY}discountgrpc:v${BUILD_NUMBER}
+                        kubectl set image deployment/order-depl         order-api=${DOCKER_REGISTRY}orderapi:v${BUILD_NUMBER}
+
+                        # 4. Verify every deployment completes its rollout cleanly
+                        for depl in catalog-depl basket-depl discount-depl discount-grpc-depl order-depl; do
+                            kubectl rollout status deployment/$depl --timeout=120s
+                        done
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'docker rm -f dotnet-test || true'
+            sh 'docker logout || true'
+            sh 'docker image prune -f'
+        }
+    }
+}
+
+*/
+
+pipeline {
+    agent any
+
+    options {
+        // Shares the exact same lock name as the Docker Compose pipeline
+        lock('commercial-site-pipeline-lock')
+    }
+
+    environment {
+        DOCKER_REGISTRY = 'kbugra2014/commercialsite-'
+    }
+
+    stages {
+        stage('Check Active Environment') {
+            steps {
+                withCredentials([file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE')]) {
+                    script {
+                        // Checks if catalog-depl exists in the Kubernetes cluster
+                        def isK8sActive = sh(
+                            script: 'KUBECONFIG="$KUBECONFIG_FILE" kubectl get deployment catalog-depl > /dev/null 2>&1',
+                            returnStatus: true
+                        ) == 0
+
+                        env.RUN_K8S = isK8sActive.toString()
+                        if (!isK8sActive) {
+                            echo "Kubernetes deployment (catalog-depl) not found. Skipping pipeline."
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Checkout') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                dir('src') {
+                    sh '''
+                        docker build -t ${DOCKER_REGISTRY}catalogapi:latest   -f Services/Catalog/Catalog.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}basketapi:latest    -f Services/Basket/Basket.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountapi:latest  -f Services/Discount/Discount.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountgrpc:latest -f Services/Discount/Discount.GRPC/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}orderapi:latest     -f Services/Order/Order.API/Dockerfile .
+                    '''
+                }
+            }
+        }
+
+        stage('Test') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                dir('src') {
+                    sh '''
+                        docker rm -f dotnet-test-k8s || true
+                        docker create --name dotnet-test-k8s -w /src mcr.microsoft.com/dotnet/sdk:7.0 dotnet test commercial-site.sln
+                        docker cp . dotnet-test-k8s:/src
+                        docker start -a dotnet-test-k8s
+                    '''
+                }
+            }
+            post {
+                always {
+                    sh 'docker rm -f dotnet-test-k8s || true'
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+                        for service in catalogapi basketapi discountapi discountgrpc orderapi; do
+                            docker tag ${DOCKER_REGISTRY}${service}:latest ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:latest
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                withCredentials([
+                    file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE'),
+                    file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')
+                ]) {
+                    sh '''
+                        export KUBECONFIG="$KUBECONFIG_FILE"
+
+                        # 1. Load only DB_PASSWORD safely without sourcing semicolons
+                        set +x
+                        DB_PASSWORD=$(grep -E '^DB_PASSWORD=' "$ENV_FILE" | cut -d '=' -f2- | tr -d '\r"')
+
+                        kubectl create secret generic order-secrets \
+                            --from-literal=SA_PASSWORD="${DB_PASSWORD}" \
+                            --from-literal=OrderingConnectionString="Server=orderdb-srv;Database=OrderDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True;" \
+                            --dry-run=client -o yaml | kubectl apply -f -
+                        set -x
+
+                        # 2. Apply all database and microservice Kubernetes manifests
+                        kubectl apply -f k8s/
+
+                        # 3. Roll out the newly built :v${BUILD_NUMBER} images
+                        kubectl set image deployment/catalog-depl       catalog-api=${DOCKER_REGISTRY}catalogapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/basket-depl        basket-api=${DOCKER_REGISTRY}basketapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-depl      discount-api=${DOCKER_REGISTRY}discountapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-grpc-depl discount-grpc=${DOCKER_REGISTRY}discountgrpc:v${BUILD_NUMBER}
+                        kubectl set image deployment/order-depl         order-api=${DOCKER_REGISTRY}orderapi:v${BUILD_NUMBER}
+
+                        # 4. Verify every deployment completes its rollout cleanly
+                        for depl in catalog-depl basket-depl discount-depl discount-grpc-depl order-depl; do
+                            kubectl rollout status deployment/$depl --timeout=120s
+                        done
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                if (env.RUN_K8S == 'true') {
+                    sh 'docker rm -f dotnet-test-k8s || true'
+                    sh 'docker logout || true'
+                    sh 'docker image prune -f'
+                }
+            }
+        }
+    }
+}
+
+No, do not undo the changes—keep your updated Jenkinsfile and Jenkinsfile.k8s! They are already configured correctly to prevent memory crashes and run only your active environment.
+Just follow these exact 3 commands in your PowerShell window (PS C:\Users\assa\source\repos\CommercialSite>) right now to start Kubernetes and test your pipeline:
+powershell
+# 1. Stop Docker Compose if it's running
+docker compose -f src/docker-compose.yml -f src/docker-compose.override.yml down
+
+# 2. Start Kubernetes so Jenkins detects catalog-depl
+kubectl apply -f k8s/
+
+# 3. Push your updated Jenkinsfiles to GitHub
+git add .
+git commit -m "Use lock and active environment check in Jenkinsfiles"
+git push
+Kodu dikkatli kullanın.
+(Whenever you want to switch back to Docker Compose later, just run kubectl delete -f k8s/ and docker compose -f src/docker-compose.yml -f src/docker-compose.override.yml up -d, or let me know if you want to automate switching via Git branches.)
+After running those commands, let me know if CommercialSite-K8s runs cleanly while commercial-site-cicd skips!
+
+Configure your two Jenkins jobs to watch different branches:
+• commercial-site-cicd (Docker Compose): Triggers only on pushes to dev (or compose).
+• CommercialSite-K8s (Kubernetes): Triggers only on pushes to main (or k8s).
+But I only have one branche namely main on git
+
+If you only want to use one branch (main), you don't need to create new branches—use commit message tags ([compose] vs. [k8s]) instead so you stay on main and switch environments automatically whenever you commit.
+
+How It Works on a Single Branch (main)
+
+• When you push with [compose] in your commit message (e.g., git commit -m "update catalog [compose]"):
+	• commercial-site-cicd automatically shuts down Kubernetes (kubectl delete -f k8s/ --ignore-not-found) and deploys Docker Compose.
+	• CommercialSite-K8s sees [compose] and skips immediately.
+• When you push with [k8s] in your commit message (e.g., git commit -m "update order api [k8s]"):
+	• CommercialSite-K8s automatically shuts down Docker Compose (docker compose down) and deploys Kubernetes.
+	• commercial-site-cicd sees [k8s] and skips immediately.
+• If you push without any tag, it checks which environment is currently running (just like your current setup) and runs that one!
+
+1. Update Jenkinsfile (Docker Compose)
+
+Replace your Check Active Environment and Deploy stages with this version:
+groovy
+pipeline {
+    agent any
+
+    options {
+        lock('commercial-site-pipeline-lock')
+    }
+
+    environment {
+        COMPOSE_PROJECT_NAME = 'commercial-site'
+        DOCKER_REGISTRY = 'kbugra2014/commercialsite-'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Check Target Environment') {
+            steps {
+                script {
+                    def commitMsg = sh(script: 'git log -1 --pretty=%B', returnStdout: true).trim()
+                    def isComposeCurrentlyUp = sh(
+                        script: "docker ps --filter 'label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}' -q | grep -q .",
+                        returnStatus: true
+                    ) == 0
+
+                    // Run if commit message has [compose], OR if no tag is given and compose is already active
+                    def shouldRun = commitMsg.contains('[compose]') || (!commitMsg.contains('[k8s]') && isComposeCurrentlyUp)
+                    env.RUN_COMPOSE = shouldRun.toString()
+
+                    if (!shouldRun) {
+                        echo "Skipping Docker Compose pipeline (Target is Kubernetes)."
+                    }
+                }
+            }
+        }
+
+        stage('Build') {
+            when { expression { env.RUN_COMPOSE == 'true' } }
+            steps {
+                dir('src') {
+                    sh 'docker compose -f docker-compose.yml -f docker-compose.override.yml build'
+                }
+            }
+        }
+
+        stage('Test') {
+            when { expression { env.RUN_COMPOSE == 'true' } }
+            steps {
+                dir('src') {
+                    sh '''
+                        docker rm -f dotnet-test-compose || true
+                        docker create --name dotnet-test-compose -w /src https://microsoft.com dotnet test commercial-site.sln
+                        docker cp . dotnet-test-compose:/src
+                        docker start -a dotnet-test-compose
+                        docker rm -f dotnet-test-compose
+                    '''
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            when { expression { env.RUN_COMPOSE == 'true' } }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+                        for service in catalogapi basketapi discountapi discountgrpc orderapi; do
+                            docker tag ${DOCKER_REGISTRY}${service}:latest ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:latest
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy') {
+            when { expression { env.RUN_COMPOSE == 'true' } }
+            steps {
+                // Automatically tear down Kubernetes first so both never run at once
+                withCredentials([file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE')]) {
+                    sh 'KUBECONFIG="$KUBECONFIG_FILE" kubectl delete -f k8s/ --ignore-not-found || true'
+                }
+                dir('src') {
+                    withCredentials([file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')]) {
+                        sh '''
+                            cp "$ENV_FILE" .env
+                            docker compose -f docker-compose.yml -f docker-compose.override.yml up -d --remove-orphans
+                        '''
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                if (env.RUN_COMPOSE == 'true') {
+                    dir('src') {
+                        sh 'rm -f .env'
+                    }
+                    sh 'docker rm -f dotnet-test-compose || true'
+                    sh 'docker logout || true'
+                    sh 'docker image prune -f'
+                }
+            }
+        }
+    }
+}
+Kodu dikkatli kullanın.
+
+2. Update Jenkinsfile.k8s (Kubernetes)
+
+Update your Jenkinsfile.k8s with this version:
+groovy
+pipeline {
+    agent any
+
+    options {
+        lock('commercial-site-pipeline-lock')
+    }
+
+    environment {
+        COMPOSE_PROJECT_NAME = 'commercial-site'
+        DOCKER_REGISTRY = 'kbugra2014/commercialsite-'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Check Target Environment') {
+            steps {
+                withCredentials([file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE')]) {
+                    script {
+                        def commitMsg = sh(script: 'git log -1 --pretty=%B', returnStdout: true).trim()
+                        def isK8sCurrentlyUp = sh(
+                            script: 'KUBECONFIG="$KUBECONFIG_FILE" kubectl get deployment catalog-depl > /dev/null 2>&1',
+                            returnStatus: true
+                        ) == 0
+
+                        // Run if commit message has [k8s], OR if no tag is given and K8s is already active
+                        def shouldRun = commitMsg.contains('[k8s]') || (!commitMsg.contains('[compose]') && isK8sCurrentlyUp)
+                        env.RUN_K8S = shouldRun.toString()
+
+                        if (!shouldRun) {
+                            echo "Skipping Kubernetes pipeline (Target is Docker Compose)."
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Build') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                dir('src') {
+                    sh '''
+                        docker build -t ${DOCKER_REGISTRY}catalogapi:latest   -f Services/Catalog/Catalog.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}basketapi:latest    -f Services/Basket/Basket.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountapi:latest  -f Services/Discount/Discount.API/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}discountgrpc:latest -f Services/Discount/Discount.GRPC/Dockerfile .
+                        docker build -t ${DOCKER_REGISTRY}orderapi:latest     -f Services/Order/Order.API/Dockerfile .
+                    '''
+                }
+            }
+        }
+
+        stage('Test') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                dir('src') {
+                    sh '''
+                        docker rm -f dotnet-test-k8s || true
+                        docker create --name dotnet-test-k8s -w /src https://microsoft.com dotnet test commercial-site.sln
+                        docker cp . dotnet-test-k8s:/src
+                        docker start -a dotnet-test-k8s
+                    '''
+                }
+            }
+            post {
+                always {
+                    sh 'docker rm -f dotnet-test-k8s || true'
+                }
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+
+                        for service in catalogapi basketapi discountapi discountgrpc orderapi; do
+                            docker tag ${DOCKER_REGISTRY}${service}:latest ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:v${BUILD_NUMBER}
+                            docker push ${DOCKER_REGISTRY}${service}:latest
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            when { expression { env.RUN_K8S == 'true' } }
+            steps {
+                // Automatically shut down Docker Compose first so both never run at once
+                dir('src') {
+                    sh 'docker compose -f docker-compose.yml -f docker-compose.override.yml down || true'
+                }
+                withCredentials([
+                    file(credentialsId: 'kubeconfig-creds', variable: 'KUBECONFIG_FILE'),
+                    file(credentialsId: 'commercial-site-env', variable: 'ENV_FILE')
+                ]) {
+                    sh '''
+                        export KUBECONFIG="$KUBECONFIG_FILE"
+
+                        set +x
+                        DB_PASSWORD=$(grep -E '^DB_PASSWORD=' "$ENV_FILE" | cut -d '=' -f2- | tr -d '\r"')
+
+                        kubectl create secret generic order-secrets \
+                            --from-literal=SA_PASSWORD="${DB_PASSWORD}" \
+                            --from-literal=OrderingConnectionString="Server=orderdb-srv;Database=OrderDb;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True;" \
+                            --dry-run=client -o yaml | kubectl apply -f -
+                        set -x
+
+                        kubectl apply -f k8s/
+
+                        kubectl set image deployment/catalog-depl       catalog-api=${DOCKER_REGISTRY}catalogapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/basket-depl        basket-api=${DOCKER_REGISTRY}basketapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-depl      discount-api=${DOCKER_REGISTRY}discountapi:v${BUILD_NUMBER}
+                        kubectl set image deployment/discount-grpc-depl discount-grpc=${DOCKER_REGISTRY}discountgrpc:v${BUILD_NUMBER}
+                        kubectl set image deployment/order-depl         order-api=${DOCKER_REGISTRY}orderapi:v${BUILD_NUMBER}
+
+                        for depl in catalog-depl basket-depl discount-depl discount-grpc-depl order-depl; do
+                            kubectl rollout status deployment/$depl --timeout=120s
+                        done
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                if (env.RUN_K8S == 'true') {
+                    sh 'docker rm -f dotnet-test-k8s || true'
+                    sh 'docker logout || true'
+                    sh 'docker image prune -f'
+                }
+            }
+        }
+    }
+}
+Kodu dikkatli kullanın.
+
+How You Use It From Now On
+
+You don't even have to run kubectl apply or docker compose up manually right now—just save both files and run:
+powershell
+git add .
+git commit -m "Start Kubernetes deployment [k8s]"
+git push
+Kodu dikkatli kullanın.
+• To switch to Docker Compose later: git commit -m "your message [compose]" and git push.
+• To stay on whichever one is currently running: just git commit -m "your message" and git push (no tag needed).
+After saving both files and pushing with [k8s], let me know if CommercialSite-K8s automatically shuts down Docker Compose and deploys Kubernetes!

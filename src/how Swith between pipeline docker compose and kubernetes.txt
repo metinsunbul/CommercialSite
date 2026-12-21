@@ -1,0 +1,12 @@
+﻿
+How You Use It From Now On
+
+You don't even have to run kubectl apply or docker compose up manually right now—just save both files and run:
+powershell
+git add .
+git commit -m "Start Kubernetes deployment [k8s]"
+git push
+Kodu dikkatli kullanın.
+• To switch to Docker Compose later: git commit -m "your message [compose]" and git push.
+• To stay on whichever one is currently running: just git commit -m "your message" and git push (no tag needed).
+After saving both files and pushing with [k8s], let me know if CommercialSite-K8s automatically shuts down Docker Compose and deploys Kubernetes!
