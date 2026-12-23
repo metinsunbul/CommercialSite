@@ -1,0 +1,39 @@
+﻿No, Docker Compose does not create Persistent Volume Claims (PVCs), because PVCs are a Kubernetes-specific concept. Instead, Docker Compose creates and manages local Docker Named Volumes to persist your data.
+
+How Docker Compose vs. Kubernetes Handles Storage
+
+
+Concept	Docker Compose	Kubernetes (K8s)
+Storage Abstraction	Named Volumes (e.g., mongo_data)	Persistent Volume Claim (PVC)
+Where Data Lives	Locally on your Docker host machine (managed by Docker Engine).	Provisioned dynamically or statically via a StorageClass / PersistentVolume (PV) across cluster nodes.
+Lifecycle	Persists across container restarts and docker-compose down. Deleted only if you run docker-compose down -v.	Persists independently of Pod lifecycles based on the PV's reclaim policy.
+
+How Docker Compose vs. Kubernetes Handles StorageE-Tablolar'a aktar
+
+What Your Compose File Actually Does
+
+In your configuration, you already set up persistent storage for several services using top-level named volumes:
+• catalogdb (MongoDB): Persists data in mongo_data:/data/db.
+• discountdb (PostgreSQL): Persists data in postgres_data:/var/lib/postgresql/data.
+• pgadmin: Persists settings in pgadmin_data:/root/.pgadmin.
+• portainer: Persists configuration in portainer_data:/data.
+When you run docker-compose up, Docker automatically creates these named volumes on your host machine if they do not exist yet.
+
+Warning: Missing Volumes in Your Setup
+
+Two of your database services do not have named volumes mapped, meaning you will lose their data whenever those containers are recreated (docker-compose down followed by up):
+1. orderdb (SQL Server): Does not have a volume mapped to /var/opt/mssql.
+2. basketdb (Redis): Does not have a volume mapped to /data (if you want Redis persistence enabled).
+To persist SQL Server data in orderdb, add a mssql_data volume to your top-level volumes: section and mount it under orderdb:
+yaml
+services:
+  orderdb:
+    volumes:
+      - mssql_data:/var/opt/mssql
+
+volumes:
+  mongo_data:
+  portainer_data:
+  postgres_data:
+  pgadmin_data:
+  mssql_data:

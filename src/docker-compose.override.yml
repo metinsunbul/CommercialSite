@@ -26,6 +26,10 @@ services:
     restart: always
     ports:
       - "6379:6379"
+# Mount those volumes to the internal data directories used by Redis and SQL Server. For Redis (basketdb), it is also best practice to enable Append-Only File (--appendonly yes) persistence so data is safely written to disk.
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
   redis-commander:
     container_name: redis-commander
     restart: always
@@ -66,7 +70,9 @@ services:
     restart: always
     ports:
       - "1433:1433"
-
+# Mount those volumes to the internal data directories used by Redis and SQL Server. For Redis (basketdb), it is also best practice to enable Append-Only File (--appendonly yes) persistence so data is safely written to disk.
+    volumes:
+      - mssql_data:/var/opt/mssql
 
   portainer:
     container_name: portainer
